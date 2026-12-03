@@ -76,6 +76,8 @@ def score(model, vectors):
 def scores_for(models, mode, rows, treatment="clean"):
     if mode in VIEWS:
         return score(models[mode], [r["vectors"][treatment] for r in rows])
+    if mode == "full_face" and models["full_face"]["face_weight"] == 0:
+        return scores_for(models, "combined", rows, treatment)
     face = np.full(len(rows), np.nan)
     indices = [i for i, row in enumerate(rows) if treatment in row.get("face_vectors", {})]
     if indices:

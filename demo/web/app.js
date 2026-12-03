@@ -44,7 +44,8 @@ function reset(){
   $('video-meta').textContent='—';$('duration').textContent='—'; render();
 }
 
-function upload(file){
+async function upload(file){
+  await window.digitalSession;
   if(!file) return;
   if(busy()){notice('Сначала завершите или остановите текущий анализ.');return;}
   if(file.size>400*1024*1024){notice('Максимальный размер: 400 МБ.');return;}
@@ -52,8 +53,9 @@ function upload(file){
   $('process-status').textContent='Загрузка файла';$('cancel-button').hidden=false;
   $('new-button').disabled=true;$('choose-button').disabled=true;
   render();
-  const form=new FormData();form.append('file',file);const request=new XMLHttpRequest();uploadRequest=request;
+  const form=new FormData();form.append('file',file);form.append('training_consent',String($('training-consent').checked));const request=new XMLHttpRequest();uploadRequest=request;
   request.open('POST','/api/jobs');request.responseType='json';
+  request.setRequestHeader('X-CSRF-Token',window.digitalCsrf);
   request.upload.onprogress=event=>{if(event.lengthComputable){progress(event.loaded/event.total*100);$('process-status').textContent=`Загрузка файла · ${Math.round(event.loaded/event.total*100)}%`;}};
   request.onload=()=>{uploading=false;uploadRequest=null;$('new-button').disabled=false;$('choose-button').disabled=false;
     if(request.status!==202){finishUploadError(request.response?.detail || 'Не удалось загрузить видео');return;}
@@ -112,7 +114,7 @@ function renderExperience(){
   $('workspace-note').textContent=state==='complete'?'Результат сохранён на этом компьютере':'Без отправки видео в облако';
   if(uploading)$('process-status').textContent='Загрузка файла';
   if(state===lastExperienceState)return;
-  const copy={empty:['Проверка видео','Анализ изображения, движения и спектра на признаки генеративного вмешательства.'],running:['Анализ видео','Проверяем кадры, клипы и частотные признаки.'],complete:['Проверка завершена','Итоговый вывод и подробный отчёт по трём моделям.'],error:['Ошибка проверки','Не удалось завершить проверку. Выберите другое видео или повторите попытку.'],cancelled:['Проверка остановлена','Можно загрузить другое видео.']};
+  const copy={empty:['Проверка видео на наличие признаков генеративного вмешательства','Анализ изображения, движения и спектра. Локальная обработка и подробный отчёт.'],running:['Анализ видео','Проверяем кадры, клипы и частотные признаки.'],complete:['Проверка завершена','Итоговый вывод и подробный отчёт по трём моделям.'],error:['Ошибка проверки','Не удалось завершить проверку. Выберите другое видео или повторите попытку.'],cancelled:['Проверка остановлена','Можно загрузить другое видео.']};
   $('hero-title').textContent=copy[state][0];
   $('hero-description').textContent=copy[state][1];
   if(!reducedMotion.matches&&state!=='empty')$('result-panel').animate([{opacity:.4,transform:'translateY(8px)'},{opacity:1,transform:'translateY(0)'}],{duration:250,easing:'cubic-bezier(.23,1,.32,1)'});

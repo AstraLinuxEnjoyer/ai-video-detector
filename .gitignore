@@ -43,6 +43,10 @@ test_images/
 !/demo_weights/README.md
 !/demo_weights/YUNET_LICENSE.txt
 /demo_runtime/
+# Keep bootstrap credentials and the session database private even if copied.
+initial_accounts.json
+access.sqlite3
+access.sqlite3-*
 /releases/
 *.pt
 !/demo_weights/spatial.pt

@@ -116,11 +116,11 @@ def render_report(job, directory):
     variants_table = '<table><tr><th>Вариант</th><th>Сила сигнала</th><th>Порог</th></tr>'+variants_table+'</table>' if variants_table else ''
     warnings = ''.join(f'<li>{escape(warning)}</li>' for warning in job.get('warnings', []))
     return f'''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TRACE · Отчёт анализа</title><style>
+<title>Цифровой след · Отчёт анализа</title><style>
 *{{box-sizing:border-box}}body{{font:16px/1.55 system-ui,sans-serif;color:#202925;margin:0;background:#f3f5f3}}main{{max-width:940px;margin:auto;background:white;padding:clamp(18px,5%,48px)}}header{{border-top:4px solid #427355;padding-top:18px}}h1,h2{{line-height:1.2}}h2{{border-top:1px solid #dde3df;padding-top:16px;margin-top:30px}}p,td{{overflow-wrap:anywhere}}small,figcaption{{color:#53625a}}table{{border-collapse:collapse;width:100%;text-align:left}}th,td{{border-bottom:1px solid #dde3df;padding:7px}}svg{{width:100%;height:auto;font-size:11px}}.images{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}}figure{{margin:0;break-inside:avoid}}img{{width:100%;max-height:340px;object-fit:contain;background:#18221d;border-radius:5px}}.signal-category{{display:block;margin-top:3px;font-size:12px}}.score-guide{{padding:12px 0;border-bottom:1px solid #dde3df;margin-bottom:14px}}.score-guide summary{{cursor:pointer;color:#315b3e;font-weight:600;padding:6px 0}}.score-guide p{{font-size:14px;line-height:1.8}}@media print{{body{{background:white}}main{{padding:0}}h2{{break-after:avoid}}}}
-</style><main><header><small>TRACE / ЛОКАЛЬНЫЙ АНАЛИЗ</small><h1>{verdicts.get(summary['verdict'], 'Результат проверки')}</h1>
+</style><main><header><small>ЦИФРОВОЙ СЛЕД / ЛОКАЛЬНЫЙ АНАЛИЗ</small><h1>{verdicts.get(summary['verdict'], 'Результат проверки')}</h1>
 <p><strong>{escape(job['filename'])}</strong> · {meta['width']} × {meta['height']} · {meta['duration']:.2f} с</p><p>{reason}</p>
-<p>Сводный индекс: <strong>{number(summary['combined'])}</strong> · правило {escape(summary.get('policy', 'TRACE'))}</p></header>
+<p>Сводный индекс: <strong>{number(summary['combined'])}</strong> · правило {escape(summary.get('policy', 'Цифровой след'))}</p></header>
 <h2>Сигналы моделей</h2><p>Шкала 0–100 показывает силу замеченных признаков, а не вероятность фейка. Сводный индекс объединяет средние сигналы; итоговое решение также учитывает совпадение по времени. Отсутствующая оценка не равна нулю.</p><table><tr><th>Модель</th><th>Сигнал по видео</th><th>Доля в индексе</th></tr>{rows}</table>
 <ul style="overflow-wrap:anywhere">{versions}</ul>
 <p>Кадры: {len(frames)} · клипы: {len(clips)}/{summary.get('coverage', {}).get('expected_clips', len(clips))} · лицо в {spectral.get('face_frames', 0)} спектральных кадрах.</p>

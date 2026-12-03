@@ -1,4 +1,5 @@
 import tempfile
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -43,6 +44,10 @@ class DemoTests(unittest.TestCase):
     def test_local_api_and_file_security(self):
         with tempfile.TemporaryDirectory() as root, patch.object(module, 'RUNTIME', Path(root)):
             client = TestClient(module.app)
+            store = module.access_store()
+            credentials = next(row for row in json.loads((store.root/'initial_accounts.json').read_text()) if row['login']=='user')
+            login = client.post('/api/auth/login',json={key:credentials[key] for key in ('login','password')})
+            client.headers['X-CSRF-Token'] = login.json()['csrf']
             self.assertEqual(client.get('/').status_code, 200)
             self.assertEqual(client.get('/', headers={'host':'evil.example'}).status_code, 403)
             self.assertEqual(client.post('/api/jobs/no/cancel', headers={'origin':'https://evil.example'}).status_code, 403)
@@ -50,6 +55,7 @@ class DemoTests(unittest.TestCase):
             self.assertEqual(client.post('/api/jobs', headers={'content-length':str(module.MAX_BYTES+2000000)}).status_code, 413)
             self.assertEqual(client.get('/api/jobs/not-a-job').status_code, 404)
             job_id = 'a'*32
+            store.register_case(job_id,store.session(client.cookies.get('digital_trace_session'))['id'])
             directory = Path(root)/job_id
             directory.mkdir()
             (directory/'input.video').write_bytes(b'private')

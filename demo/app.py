@@ -7,14 +7,22 @@ import os
 import shutil
 import threading
 import uuid
+import hmac
+import tempfile
+import time
+import subprocess
+import zipfile
+import pickle
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from filelock import FileLock
+from pydantic import BaseModel, Field
 
 from training.spatial.common import atomic_json
 from .analysis import Cancelled, MAX_SECONDS, analyze
@@ -73,11 +81,30 @@ class Service:
 
 
 service = Service()
+_access = None
+_administration = None
+
+
+def access_store():
+    global _access
+    from .access import Store
+    if _access is None or _access.root != RUNTIME/'control':
+        _access = Store(RUNTIME/'control')
+    return _access
+
+
+def administration():
+    global _administration
+    from .administration import AdminManager
+    if _administration is None or _administration.runtime != RUNTIME:
+        _administration = AdminManager(ROOT, RUNTIME, service, access_store())
+    return _administration
 
 
 @asynccontextmanager
 async def lifespan(_app):
     RUNTIME.mkdir(exist_ok=True)
+    administration().import_legacy()
     lock = FileLock(RUNTIME/'server.lock', timeout=0)
     lock.acquire()
     log = logging.getLogger('trace')
@@ -95,13 +122,22 @@ async def lifespan(_app):
     try:
         yield
     finally:
+        for run_id, process in administration().processes.items():
+            if process.poll() is None:
+                (administration().runs/run_id/'cancel').touch()
+                try:
+                    await run_in_threadpool(process.wait, 5)
+                except Exception:
+                    process.terminate()
+                    await run_in_threadpool(process.wait)
         for job in service.jobs.values():
             job.cancel.set()
         service.executor.shutdown(wait=True, cancel_futures=True)
         lock.release()
 
 
-app = FastAPI(title='TRACE / Video Forensics', lifespan=lifespan)
+app = FastAPI(title='Цифровой след / Анализ видео', lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
 app.mount('/assets', StaticFiles(directory=ROOT/'demo/web'), name='assets')
 
 
@@ -114,14 +150,33 @@ async def local_security(request: Request, call_next):
     origin = request.headers.get('origin')
     if origin and origin != f'{request.url.scheme}://{request.headers.get("host")}':
         return JSONResponse({'detail': 'Cross-origin requests are not allowed'}, status_code=403)
+    from .access import COOKIE
+    path = request.url.path
+    if path.startswith('/assets/') and Path(path).suffix == '.html':
+        return JSONResponse({'detail': 'Not found'}, status_code=404)
+    account = access_store().session(request.cookies.get(COOKIE))
+    request.state.account = account
+    if path.startswith('/api/') and path not in ('/api/health', '/api/auth/login'):
+        if account is None:
+            return JSONResponse({'detail': 'Необходим вход в систему'}, status_code=401)
+        if ((path.startswith('/api/admin/') and account['role'] != 'admin') or
+                (path.startswith('/api/jobs') or path == '/api/history') and account['role'] != 'user'):
+            return JSONResponse({'detail': 'Недостаточно прав'}, status_code=403)
+        if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            if not hmac.compare_digest(request.headers.get('x-csrf-token', ''), account['csrf']):
+                return JSONResponse({'detail': 'Недействительный токен запроса. Войдите повторно.'}, status_code=403)
     if request.method == 'POST':
         try:
-            if int(request.headers.get('content-length', 0)) > MAX_BYTES+1024*1024:
-                return JSONResponse({'detail': 'Maximum upload: 400 MB'}, status_code=413)
+            from .administration import UPLOAD_LIMIT
+            limit = UPLOAD_LIMIT if path == '/api/admin/datasets' else MAX_BYTES
+            if path == '/api/auth/login':
+                limit = 8192
+            if int(request.headers.get('content-length', 0)) > limit+1024*1024:
+                return JSONResponse({'detail': 'Превышен допустимый размер загрузки'}, status_code=413)
         except ValueError:
             return JSONResponse({'detail': 'Invalid content length'}, status_code=400)
     response = await call_next(request)
-    if request.url.path == '/' or (request.url.path.startswith('/assets/') and Path(request.url.path).suffix in {'.js', '.css'}):
+    if path in ('/', '/login', '/admin') or path.startswith('/api/') or (path.startswith('/assets/') and Path(path).suffix in {'.js', '.css'}):
         response.headers['Cache-Control'] = 'no-store, max-age=0'
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'no-referrer'
@@ -130,8 +185,55 @@ async def local_security(request: Request, call_next):
 
 
 @app.get('/')
-def index():
+def index(request: Request):
+    if not request.state.account:
+        return RedirectResponse('/login', status_code=303)
+    if request.state.account['role'] == 'admin':
+        return RedirectResponse('/admin', status_code=303)
     return FileResponse(ROOT/'demo/web/index.html')
+
+
+@app.get('/login')
+def login_page(request: Request):
+    if request.state.account:
+        return RedirectResponse('/admin' if request.state.account['role'] == 'admin' else '/', status_code=303)
+    return FileResponse(ROOT/'demo/web/login.html')
+
+
+@app.get('/admin')
+def admin_page(request: Request):
+    if not request.state.account:
+        return RedirectResponse('/login', status_code=303)
+    if request.state.account['role'] != 'admin':
+        raise HTTPException(403, 'Недостаточно прав')
+    return FileResponse(ROOT/'demo/web/admin.html')
+
+
+class LoginInput(BaseModel):
+    login: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+@app.post('/api/auth/login')
+def login(payload: LoginInput, response: Response, request: Request):
+    from .access import COOKIE, SESSION_SECONDS
+    token, account = access_store().login(payload.login.strip().casefold(), payload.password)
+    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
+                        secure=request.url.scheme == 'https', samesite='strict', path='/')
+    return {key: account[key] for key in ('login', 'role', 'csrf')}
+
+
+@app.get('/api/auth/me')
+def me(request: Request):
+    return {key: request.state.account[key] for key in ('login', 'role', 'csrf')}
+
+
+@app.post('/api/auth/logout')
+def logout(request: Request, response: Response):
+    from .access import COOKIE
+    access_store().logout(request.cookies.get(COOKIE))
+    response.delete_cookie(COOKIE, path='/')
+    return dict(ok=True)
 
 
 @app.get('/api/health')
@@ -156,11 +258,13 @@ def health():
 
 
 @app.post('/api/jobs', status_code=202)
-async def upload(file: UploadFile = File(...)):
+async def upload(request: Request, file: UploadFile = File(...), training_consent: bool = Form(False)):
     suffix = Path(file.filename or '').suffix.lower()
     if suffix not in ALLOWED:
         raise HTTPException(415, 'Поддерживаются MP4, MOV, MKV, AVI, WebM и M4V')
     with service.lock:
+        if administration().busy():
+            raise HTTPException(409, 'Сейчас выполняется обучение. Повторите проверку после его завершения.')
         if any(j.snapshot()['status'] in ('queued', 'running') for j in service.jobs.values()):
             raise HTTPException(409, 'Уже идет анализ. Дождитесь его окончания или остановите его.')
         if shutil.disk_usage(RUNTIME).free < MAX_BYTES+512*1024*1024:
@@ -169,6 +273,7 @@ async def upload(file: UploadFile = File(...)):
         directory.mkdir()
         job = Job(directory, Path(file.filename).name)
         service.jobs[job.id] = job
+        access_store().register_case(job.id, request.state.account['id'], training_consent)
     size = 0
     try:
         with (directory/'input.video').open('wb') as stream:
@@ -184,6 +289,7 @@ async def upload(file: UploadFile = File(...)):
         return dict(id=job.id)
     except BaseException:
         service.jobs.pop(job.id, None)
+        access_store().remove_case(job.id)
         shutil.rmtree(directory)
         raise
     finally:
@@ -204,7 +310,8 @@ def re_id(value):
 
 
 @app.get('/api/jobs/{job_id}')
-def status(job_id: str):
+def status(job_id: str, request: Request):
+    require_owner(job_id, request)
     directory = job_dir(job_id)
     if job_id in service.jobs:
         return service.jobs[job_id].snapshot()
@@ -215,7 +322,8 @@ def status(job_id: str):
 
 
 @app.post('/api/jobs/{job_id}/cancel')
-def cancel(job_id: str):
+def cancel(job_id: str, request: Request):
+    require_owner(job_id, request)
     job_dir(job_id)
     job = service.jobs.get(job_id)
     if job and job.snapshot()['status'] in ('queued', 'running'):
@@ -224,7 +332,8 @@ def cancel(job_id: str):
 
 
 @app.get('/api/jobs/{job_id}/files/{filename}')
-def artifact(job_id: str, filename: str):
+def artifact(job_id: str, filename: str, request: Request):
+    require_owner(job_id, request)
     directory = job_dir(job_id)
     allowed = filename in {'preview.mp4', 'report.json', 'report.html', 'frames.csv'} or (
         filename.startswith(('frame_', 'heat_', 'patch_', 'flow_', 'spectral_')) and Path(filename).suffix in {'.jpg', '.gif'})
@@ -241,3 +350,145 @@ def artifact(job_id: str, filename: str):
     download = filename in {'report.json', 'report.html', 'frames.csv'}
     return FileResponse(path, filename=filename if download else None,
                         content_disposition_type='attachment' if download else 'inline')
+
+
+def require_owner(job_id, request):
+    record = access_store().case(job_id=job_id)
+    if not record or record['user_id'] != request.state.account['id']:
+        raise HTTPException(404, 'Задача не найдена')
+
+
+@app.get('/api/history')
+def history(request: Request):
+    result = []
+    for record in access_store().cases():
+        if record['user_id'] == request.state.account['id']:
+            data = administration().read_case(record)
+            result.append(dict(id=record['job_id'], filename=data.get('filename'),
+                               status=data.get('status'), created=record['created']))
+    return dict(jobs=result[:100])
+
+
+@app.get('/api/admin/checks')
+def admin_checks(offset: int = 0, limit: int = 50):
+    if not 0 <= offset or not 1 <= limit <= 200:
+        raise HTTPException(400, 'Недопустимая страница')
+    return administration().audit(offset, limit)
+
+
+@app.get('/api/admin/overview')
+def admin_overview():
+    return dict(datasets=administration().dataset_list(), training=administration().training_status(),
+                versions=administration().version_list())
+
+
+async def store_upload(file, limit):
+    target = administration().control/'staging'/uuid.uuid4().hex
+    count = 0
+    try:
+        with target.open('wb') as stream:
+            while chunk := await file.read(1024*1024):
+                count += len(chunk)
+                if count > limit:
+                    raise HTTPException(413, 'Превышен размер загрузки')
+                if shutil.disk_usage(target.parent).free < len(chunk)+512*1024**2:
+                    raise HTTPException(507, 'Недостаточно места')
+                stream.write(chunk)
+        if not count:
+            raise HTTPException(400, 'Пустой файл')
+        return target
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+
+@app.post('/api/admin/datasets', status_code=201)
+async def admin_dataset(file: UploadFile = File(...), name: str = Form('Датасет')):
+    from .administration import UPLOAD_LIMIT
+    target = await store_upload(file, UPLOAD_LIMIT)
+    try:
+        return await run_in_threadpool(administration().import_dataset, target, name)
+    except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+        raise HTTPException(400, 'Датасет отклонён: проверьте ZIP, пути real/fake и читаемость видео.') from exc
+    finally:
+        target.unlink(missing_ok=True)
+
+
+@app.post('/api/admin/models', status_code=201)
+async def admin_model(kind: str = Form(...), file: UploadFile = File(...), metadata: str = Form('')):
+    target = await store_upload(file, MAX_BYTES)
+    try:
+        config = json.loads(metadata) if metadata.strip() else None
+        if config is not None and not isinstance(config, dict):
+            raise ValueError('Конфигурация должна быть JSON-объектом')
+        epoch = int(config.pop('epoch', 0)) if config else 0
+        if config and 'config' in config:
+            config = config['config']
+        return await run_in_threadpool(administration().activate, kind, target, config, epoch)
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError, pickle.UnpicklingError, EOFError, OverflowError) as exc:
+        raise HTTPException(400, 'Модель отклонена: веса или конфигурация несовместимы. Рабочая версия сохранена.') from exc
+    finally:
+        target.unlink(missing_ok=True)
+
+
+class TrainingInput(BaseModel):
+    kind: str
+    dataset_ids: list[str] = Field(default_factory=list, max_length=200)
+    case_ids: list[str] = Field(default_factory=list, max_length=2000)
+    accept_pseudo_labels: bool = False
+    epochs: int = Field(default=3, ge=1, le=30)
+    batch_size: int = Field(default=4, ge=1, le=16)
+    learning_rate: float = Field(default=.0001, ge=.000001, le=.01)
+    device: str = 'cpu'
+
+
+@app.post('/api/admin/training', status_code=202)
+def admin_train(payload: TrainingInput):
+    if payload.device not in ('cpu', 'cuda'):
+        raise HTTPException(400, 'Устройство должно быть cpu или cuda')
+    return administration().start_training(payload.model_dump())
+
+
+@app.post('/api/admin/training/{run_id}/cancel')
+def admin_cancel_training(run_id: str):
+    return administration().cancel_training(run_id)
+
+
+@app.post('/api/admin/training/{run_id}/apply')
+def admin_apply_training(run_id: str):
+    return administration().apply_training(run_id)
+
+
+class NewUserInput(BaseModel):
+    login: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=10, max_length=128)
+
+
+class PasswordInput(BaseModel):
+    password: str = Field(min_length=10, max_length=128)
+
+
+class BlockInput(BaseModel):
+    disabled: bool
+
+
+@app.get('/api/admin/users')
+def admin_users():
+    return dict(users=access_store().users())
+
+
+@app.post('/api/admin/users', status_code=201)
+def admin_create_user(payload: NewUserInput):
+    return access_store().create_user(payload.login, payload.password)
+
+
+@app.post('/api/admin/users/{user_id}/block')
+def admin_block_user(user_id: str, payload: BlockInput, request: Request):
+    return access_store().set_disabled(user_id, payload.disabled, request.state.account['id'])
+
+
+@app.post('/api/admin/users/{user_id}/password')
+def admin_user_password(user_id: str, payload: PasswordInput):
+    return access_store().set_password(user_id, payload.password)

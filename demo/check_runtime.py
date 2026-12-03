@@ -32,10 +32,10 @@ def main():
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     elif result["status"] == "ready":
-        print("TRACE runtime ready: all three models and the frozen decoder contract are verified.")
+        print("Цифровой след: окружение готово. all three models and the frozen decoder contract are verified.")
         print("FFmpeg: " + result["spectral"]["paths"]["ffmpeg"])
     else:
-        print("TRACE runtime is incompatible:", file=sys.stderr)
+        print("Цифровой след: несовместимое окружение:", file=sys.stderr)
         for issue in result["issues"]:
             print(" - " + issue, file=sys.stderr)
     return 0 if result["status"] == "ready" else 1

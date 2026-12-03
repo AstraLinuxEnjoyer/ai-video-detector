@@ -26,10 +26,11 @@ def assets(prefer_training=False):
     return training
 
 
-def spectral_status():
+def spectral_status(model=None, faces=None):
     """Check the same frozen contract used at inference, with actionable errors."""
     configure_tools()
-    model, faces = assets()
+    if model is None or faces is None:
+        model, faces = assets()
     result = dict(status="unavailable", recipe=None, sha256=None, issues=[],
                   expected_versions={}, actual_versions={},
                   paths=dict(model=str(model), yunet=str(faces),
