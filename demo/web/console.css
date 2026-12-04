@@ -5,3 +5,18 @@
 @media(max-width:850px){.admin-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.model-grid{grid-template-columns:1fr}.admin-heading{align-items:flex-start;flex-direction:column}.training-grid{grid-template-columns:1fr}.console-page .header-actions{font-size:12px}.console-page .topbar{flex-wrap:wrap}.console-card{padding:20px}.admin-stats strong{font-size:22px}.console-tabs button{padding:10px;font-size:12px}}
 
 .console-page .brand,.login-shell>.brand{gap:0}
+
+.login-card{border-radius:16px}
+.login-card h1{text-wrap:balance;letter-spacing:-.03em;line-height:1.2}
+.login-card>p{font-size:14px;line-height:1.6}
+.login-status{margin-top:20px}
+.login-status.success{color:var(--accent)}
+.login-help{font-size:12px;line-height:1.6;margin:0}
+.console-form .login-help:first-of-type{margin-top:-12px}
+.login-retry{margin-top:20px;width:100%}
+.login-card input[readonly]{color:var(--muted)}
+.login-card input[aria-invalid=true]{border-color:var(--danger)}
+.login-card .button:disabled{opacity:.65;cursor:wait}
+.login-card .consent-row{align-items:center;font-size:13px}
+.login-card .consent-row input{margin:0}
+@media(max-width:480px){.login-shell{padding:24px 16px}.login-card{padding:24px 20px}.login-card h1{font-size:26px}}

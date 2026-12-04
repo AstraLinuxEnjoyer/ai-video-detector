@@ -62,7 +62,7 @@ def main():
     paths.extend(weights/name for name in ('manifest.json', 'spatial.pt', 'temporal.pt', 'spectral.json', NAME,
                                          'README.md', 'YUNET_LICENSE.txt')
                  if (weights/name).is_file())
-    for name in ('start-demo.ps1', 'start-demo.cmd', 'setup-demo.ps1', 'setup-demo.cmd',
+    for name in ('start-demo.ps1', 'start-demo.cmd', 'start-lan.cmd', 'lan-access.ps1', 'setup-demo.ps1', 'setup-demo.cmd',
                  'demo-requirements.txt', 'DEMO_GUIDE.md', 'TRACE_ENSEMBLE.md', 'TRACE_THESIS_FINAL.md',
                  'HANDOFF.md', 'WORK_LOG.md'):
         paths.append(ROOT/name)

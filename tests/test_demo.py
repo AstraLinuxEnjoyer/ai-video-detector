@@ -45,7 +45,9 @@ class DemoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.object(module, 'RUNTIME', Path(root)):
             client = TestClient(module.app)
             store = module.access_store()
-            credentials = next(row for row in json.loads((store.root/'initial_accounts.json').read_text()) if row['login']=='user')
+            store.setup_admin('TestOnlyAdminPassword!', 'TestOnlyAdminPassword!')
+            credentials = dict(login='user', password='TestOnlyUserPassword!')
+            store.create_user(**credentials)
             login = client.post('/api/auth/login',json={key:credentials[key] for key in ('login','password')})
             client.headers['X-CSRF-Token'] = login.json()['csrf']
             self.assertEqual(client.get('/').status_code, 200)

@@ -8,6 +8,7 @@ import shutil
 import threading
 import uuid
 import hmac
+import secrets
 import tempfile
 import time
 import subprocess
@@ -26,12 +27,14 @@ from pydantic import BaseModel, Field
 
 from training.spatial.common import atomic_json
 from .analysis import Cancelled, MAX_SECONDS, analyze
-from .runtime import configure_tools, application_revision
+from .runtime import configure_tools, application_revision, runtime_directory
+from .network import NetworkAccess
 
 configure_tools()
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = ROOT/'demo_runtime'
+RUNTIME = runtime_directory()
+NETWORK = NetworkAccess.from_environment()
 APPLICATION_REVISION = application_revision()
 MAX_BYTES = 400*1024*1024
 ALLOWED = {'.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v'}
@@ -103,7 +106,7 @@ def administration():
 
 @asynccontextmanager
 async def lifespan(_app):
-    RUNTIME.mkdir(exist_ok=True)
+    RUNTIME.mkdir(parents=True, exist_ok=True)
     administration().import_legacy()
     lock = FileLock(RUNTIME/'server.lock', timeout=0)
     lock.acquire()
@@ -143,10 +146,8 @@ app.mount('/assets', StaticFiles(directory=ROOT/'demo/web'), name='assets')
 
 @app.middleware('http')
 async def local_security(request: Request, call_next):
-    # No LAN hosting or arbitrary external origin may submit private videos.
-    host = request.headers.get('host', '').split(':')[0]
-    if host not in ('127.0.0.1', 'localhost', 'testserver'):
-        return JSONResponse({'detail': 'Localhost only'}, status_code=403)
+    if not NETWORK.allows(request):
+        return JSONResponse({'detail': 'Доступ разрешён только с этого компьютера или из настроенной локальной сети.'}, status_code=403)
     origin = request.headers.get('origin')
     if origin and origin != f'{request.url.scheme}://{request.headers.get("host")}':
         return JSONResponse({'detail': 'Cross-origin requests are not allowed'}, status_code=403)
@@ -154,9 +155,12 @@ async def local_security(request: Request, call_next):
     path = request.url.path
     if path.startswith('/assets/') and Path(path).suffix == '.html':
         return JSONResponse({'detail': 'Not found'}, status_code=404)
+    if path == '/api/auth/setup' and not NETWORK.is_local(request):
+        if request.method != 'GET' or access_store().setup_required():
+            return JSONResponse({'detail': 'Первичная настройка администратора доступна только на компьютере сервера через 127.0.0.1.'}, status_code=403)
     account = access_store().session(request.cookies.get(COOKIE))
     request.state.account = account
-    if path.startswith('/api/') and path not in ('/api/health', '/api/auth/login'):
+    if path.startswith('/api/') and path not in ('/api/health', '/api/auth/login', '/api/auth/setup'):
         if account is None:
             return JSONResponse({'detail': 'Необходим вход в систему'}, status_code=401)
         if ((path.startswith('/api/admin/') and account['role'] != 'admin') or
@@ -169,9 +173,10 @@ async def local_security(request: Request, call_next):
         try:
             from .administration import UPLOAD_LIMIT
             limit = UPLOAD_LIMIT if path == '/api/admin/datasets' else MAX_BYTES
-            if path == '/api/auth/login':
+            if path in ('/api/auth/login', '/api/auth/setup'):
                 limit = 8192
-            if int(request.headers.get('content-length', 0)) > limit+1024*1024:
+            allowance = 0 if path in ('/api/auth/login', '/api/auth/setup') else 1024*1024
+            if int(request.headers.get('content-length', 0)) > limit+allowance:
                 return JSONResponse({'detail': 'Превышен допустимый размер загрузки'}, status_code=413)
         except ValueError:
             return JSONResponse({'detail': 'Invalid content length'}, status_code=400)
@@ -214,6 +219,49 @@ class LoginInput(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+@app.get('/api/auth/setup')
+def setup_status(request: Request, response: Response):
+    from .access import SETUP_COOKIE
+    required = access_store().setup_required()
+    result = dict(required=required)
+    if required:
+        token = request.cookies.get(SETUP_COOKIE, '')
+        if len(token) != 43 or not token.isascii() or not all(c.isalnum() or c in '-_' for c in token):
+            token = secrets.token_urlsafe(32)
+        response.set_cookie(SETUP_COOKIE, token, max_age=900, httponly=True,
+                            secure=request.url.scheme == 'https', samesite='strict', path='/')
+        result.update(login='admin', csrf=token)
+    else:
+        response.delete_cookie(SETUP_COOKIE, path='/')
+    return result
+
+
+@app.post('/api/auth/setup')
+async def setup_admin(request: Request, response: Response):
+    from .access import SETUP_COOKIE
+    token = request.cookies.get(SETUP_COOKIE, '')
+    supplied = request.headers.get('x-setup-token', '')
+    if len(token) != 43 or not hmac.compare_digest(token.encode(), supplied.encode()):
+        raise HTTPException(403, 'Обновите страницу настройки и повторите попытку.')
+    if request.headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
+        raise HTTPException(415, 'Ожидается запрос JSON.')
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 8192:
+            raise HTTPException(413, 'Превышен допустимый размер запроса.')
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeError):
+        raise HTTPException(400, 'Не удалось прочитать запрос. Повторите попытку.') from None
+    if not isinstance(payload, dict) or not all(isinstance(payload.get(key), str) for key in ('password', 'confirmation')):
+        raise HTTPException(400, 'Введите пароль и его подтверждение.')
+    # Validate without echoing passwords through Pydantic error responses.
+    await run_in_threadpool(access_store().setup_admin, payload['password'], payload['confirmation'])
+    response.delete_cookie(SETUP_COOKIE, path='/')
+    return dict(ok=True, login='admin')
+
+
 @app.post('/api/auth/login')
 def login(payload: LoginInput, response: Response, request: Request):
     from .access import COOKIE, SESSION_SECONDS
@@ -248,7 +296,7 @@ def health():
                                   status=spectral['status'], message=spectral['message'])
         warnings = [] if spectral['status'] == 'ready' else [spectral['message']]
         busy = any(job.snapshot()['status'] in ('queued', 'running') for job in service.jobs.values())
-        return dict(status='ready', application_revision=APPLICATION_REVISION, project_root=str(ROOT), busy=busy,
+        return dict(status='ready', application_revision=APPLICATION_REVISION, project_root=str(ROOT), busy=busy, network=NETWORK.describe(),
                     device=os.environ.get('TRACE_DEVICE', 'cpu'), max_seconds=MAX_SECONDS,
                     max_mb=400, models=models, warnings=warnings,
                     all_models_ready=spectral['status'] == 'ready', diagnostics=dict(spectral=spectral),

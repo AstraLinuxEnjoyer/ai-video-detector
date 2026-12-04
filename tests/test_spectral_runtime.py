@@ -125,6 +125,13 @@ class LocalDecoderTests(unittest.TestCase):
 
 
 class ReadinessTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        for change in (patch.object(app, 'RUNTIME', Path(temporary.name)), patch.object(app, '_access', None)):
+            change.start()
+            self.addCleanup(change.stop)
+
     def state(self, ready):
         return dict(status='ready' if ready else 'unavailable', recipe='spectral-face-v3', sha256='abc',
                     message='compatible' if ready else 'FFmpeg: expected 8.1.1; found 9.0.2',

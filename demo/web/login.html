@@ -1,2 +1,41 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Вход — Цифровой след</title><link rel="icon" href="/assets/favicon.svg"><link rel="stylesheet" href="/assets/style.css?v=9"><link rel="stylesheet" href="/assets/console.css?v=1"><script defer src="/assets/login.js"></script></head>
-<body class="login-page"><main class="login-shell"><a class="brand" href="/">Цифровой след<span class="brand-period">.</span></a><section class="login-card"><p class="eyebrow">ЛОКАЛЬНЫЙ СЕРВИС АНАЛИЗА</p><h1>Вход в систему</h1><p class="muted">Войдите в учётную запись. Доступные действия определяются вашей ролью.</p><form id="login-form" class="console-form"><label>Логин<input name="login" autocomplete="username" required maxlength="64" autofocus></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><p id="login-error" class="form-error" role="alert" hidden></p><button class="button primary" type="submit">Войти</button></form></section><p class="muted login-caption">Проверка видео на наличие признаков генеративного вмешательства</p></main></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Вход — Цифровой след</title>
+  <link rel="icon" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/assets/style.css?v=9">
+  <link rel="stylesheet" href="/assets/console.css?v=2">
+  <script defer src="/assets/login.js?v=2"></script>
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <a class="brand" href="/">Цифровой след<span class="brand-period">.</span></a>
+    <section class="login-card" aria-labelledby="login-title">
+      <h1 id="login-title">Вход в систему</h1>
+      <p class="muted" id="login-description">Войдите в учётную запись. Доступные действия определяются вашей ролью.</p>
+      <p class="login-status muted" id="login-status" role="status">Проверяем настройки входа…</p>
+      <button class="button secondary login-retry" id="login-retry" type="button" hidden>Повторить проверку</button>
+      <form id="login-form" class="console-form" hidden>
+        <label>Логин<input name="login" autocomplete="username" required maxlength="64" autocapitalize="none" spellcheck="false"></label>
+        <label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button class="button primary" type="submit">Войти</button>
+      </form>
+      <form id="setup-form" class="console-form" hidden>
+        <label>Логин администратора<input name="username" value="admin" autocomplete="username" readonly></label>
+        <label>Придумайте пароль<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" aria-describedby="password-help" required></label>
+        <p class="login-help muted" id="password-help">От 10 до 128 символов. Этот пароль понадобится для входа на этом компьютере.</p>
+        <label>Повторите пароль<input name="confirmation" type="password" autocomplete="new-password" minlength="10" maxlength="128" required></label>
+        <label class="consent-row"><input id="show-setup-password" type="checkbox">Показать пароль</label>
+        <p id="setup-error" class="form-error" role="alert" hidden></p>
+        <button class="button primary" type="submit">Установить пароль</button>
+        <p class="login-help muted">Запомните пароль: посмотреть его в программе нельзя.</p>
+      </form>
+      <noscript><p class="form-error">Для настройки и входа включите JavaScript в браузере.</p></noscript>
+    </section>
+    <p class="muted login-caption">Проверка видео на наличие признаков генеративного вмешательства</p>
+  </main>
+</body>
+</html>

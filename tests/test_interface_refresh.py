@@ -7,6 +7,13 @@ from demo import app, runtime
 
 
 class RefreshTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        for change in (patch.object(app, 'RUNTIME', Path(temporary.name)), patch.object(app, '_access', None)):
+            change.start()
+            self.addCleanup(change.stop)
+
     def test_revision_is_stable_and_tracks_ui_edits(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(runtime,'ROOT',Path(folder)):
             root=Path(folder)

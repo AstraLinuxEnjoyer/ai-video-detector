@@ -18,6 +18,12 @@ def configure_tools():
     return None
 
 
+def runtime_directory():
+    """Installed user data is separate from application resources."""
+    location = os.environ.get('TRACE_DATA_DIR')
+    return Path(location).expanduser().resolve() if location else ROOT / 'demo_runtime'
+
+
 def application_revision():
     """Fingerprint code/resources, not changing videos, reports or caches."""
     digest=hashlib.sha256()

@@ -1,0 +1,26 @@
+TRACE standalone Windows package
+
+CPython 3.12.10 embedded x64: Python Software Foundation license.
+https://www.python.org/downloads/release/python-31210/
+Full Python license: runtime/LICENSE.txt.
+
+Python dependencies are distributed unmodified with their installed
+distribution metadata, copyright notices and licenses under
+runtime/Lib/site-packages. Exact versions: runtime-packages.txt.
+Includes PyTorch (CPU), torchvision, NumPy, OpenCV, PyAV, Pillow,
+FastAPI, Uvicorn and their dependencies.
+
+FFmpeg/FFprobe are the exact Gyan full build required by the frozen models.
+See tools/FFMPEG_BUILD_LICENSE.txt, FFMPEG_LICENSE and FFMPEG_SOURCE.txt.
+Source and build information: https://github.com/GyanD/codexffmpeg
+https://ffmpeg.org/download.html
+
+YuNet model license: demo_weights/YUNET_LICENSE.txt.
+
+Microsoft Visual C++ 14 runtime release DLLs are deployed application-local.
+They remain Microsoft components and are not covered by the project license.
+Redistribution information and applicable terms:
+https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution
+https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files
+
+Installer built with Inno Setup. https://jrsoftware.org/

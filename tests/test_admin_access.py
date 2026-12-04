@@ -32,7 +32,10 @@ class AccessTests(unittest.TestCase):
                        patch.object(app, '_access', None), patch.object(app, '_administration', None)):
             change.start(); self.addCleanup(change.stop)
         self.store = app.access_store()
-        self.credentials = {r['login']:r for r in json.loads((self.store.root/'initial_accounts.json').read_text())}
+        self.credentials = {role: dict(login=role, password='TestOnlyPassword-' + role + '-2026!')
+                            for role in ('admin', 'user')}
+        self.store.setup_admin(self.credentials['admin']['password'], self.credentials['admin']['password'])
+        self.store.create_user(**self.credentials['user'])
         self.manager = app.administration()
         self.manager.datasets = self.root/'datasets'
         self.manager.datasets.mkdir()
